@@ -184,8 +184,9 @@ if (!fs.existsSync(credsBot) || !readCreds.hasOwnProperty('platform')) {conn.mes
 conn.messageJdb = false
 }
 let { version, isLatest } = await fetchLatestBaileysVersion()
-const msgRetry = (MessageRetryMap) => { }
-const msgRetryCounterCache = new NodeCache();
+const msgRetryCounterCache = (globalThis.__aniMsgRetryCache ||= new NodeCache());
+const groupMetadataCache = (globalThis.__aniGroupMetadataCache ||= new NodeCache({ stdTTL: 300, checkperiod: 60 }));
+const msgRetry = new Map();
 const { state, saveState, saveCreds } = await useMultiFileAuthState(folderPath)
 const logger = pino({ level: `silent`})
 const inMstore = libstore.makeInMemoryStore({ logger })
@@ -226,8 +227,8 @@ msgRetry,
 syncFullHistory: false,
 markOnlineOnConnect: false,
 receivedPendingNotifications: false,
-getMessage: async (key) => (inMstore.loadMessage(key.remoteJid, key.id) || libstore.loadMessage(key.id) || {}).message || null,
-cachedGroupMetadata: async (jid) => msgRetryCounterCache.get(jid),connectTimeoutMs: 60_000,
+getMessage: async (key) => (inMstore.loadMessage(key.remoteJid, key.id) || {}).message || null,
+cachedGroupMetadata: async (jid) => groupMetadataCache.get(jid),connectTimeoutMs: 60_000,
 patchMessageBeforeSending,
 }
 const options = {
@@ -238,6 +239,8 @@ dbGroups,
 folderPath
 }
 let sock = makeWASocket(connectionOptions, options)
+const _groupMetadataSB = sock.groupMetadata.bind(sock);
+sock.groupMetadata = async (jid) => { const cached = groupMetadataCache.get(jid); if (cached) return cached; const md = await _groupMetadataSB(jid); if (md) groupMetadataCache.set(jid, md); return md; };
 sock.isInit = false
 sock.uptime = Date.now();
 let isInit = true
@@ -485,7 +488,7 @@ isInit = false
 wait(3000)
 return true
 }
-inMstore.bind(conn)
+inMstore.bind(conn, { dbGFAPFile, dbGroups, storeFile, inMstore })
 creloadHandler(false)
 }
 

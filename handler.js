@@ -512,23 +512,17 @@ data.properPrint = properPrint
 console.error(e);
 } finally {
 }
-try { 
+try {
 const MAX_STORE_SIZE_MB = 5
-const stats = fs.statSync(storeFile)
-const sizeMB = stats.size / (1024 * 1024)
-
+let sizeMB = 0
+try { sizeMB = fs.statSync(storeFile).size / (1024 * 1024) } catch (_) {}
 if (sizeMB > MAX_STORE_SIZE_MB) {
-console.warn(`⚠️ storeFile de ${storeFile} excede ${MAX_STORE_SIZE_MB} MB. Reseteando...`)
-
-Object.keys(inMstore.chats).forEach(key => delete inMstore.chats[key])
-Object.keys(inMstore.messages).forEach(key => delete inMstore.messages[key])
-
-//inMstore.writeToFile(storeFile)
-} else {
-//inMstore.writeToFile(storeFile)
+console.warn(`⚠️ storeFile de ${storeFile} excede ${MAX_STORE_SIZE_MB} MB. Podando por antigüedad, sin borrarla...`)
+if (typeof inMstore.pruneStore === 'function') inMstore.pruneStore()
 }
+if (typeof inMstore.scheduleWrite === 'function') inMstore.scheduleWrite(storeFile)
 } catch (error) {
-//inMstore.writeToFile(storeFile)
+console.error('Error guardando la store:', error)
 }
 }
 

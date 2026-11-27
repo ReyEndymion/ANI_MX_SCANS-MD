@@ -38,7 +38,8 @@ const dbGroups = new Low(createJson)
 const { state, saveState, saveCreds } = await useMultiFileAuthState(folderPath);
 const {default: NodeCache} = await import('node-cache');
 const {default: libstore} = await import('./lib/store.js');
-const msgRetryCounterCache = new NodeCache();
+const msgRetryCounterCache = (globalThis.__aniMsgRetryCache ||= new NodeCache());
+const groupMetadataCache = (globalThis.__aniGroupMetadataCache ||= new NodeCache({ stdTTL: 300, checkperiod: 60 }));
 const {pino} = await import('pino');
 const logger = pino({ level: 'silent'})
 const {version} = await fetchLatestBaileysVersion();
@@ -62,10 +63,10 @@ const connectionOptions = {
 logger,
 version,
 syncFullHistory: false,
-markOnlineOnConnect: true,
+markOnlineOnConnect: false,
 connectTimeoutMs: 60_000,
-getMessage: async (key = WAMessageKey) => (inMstore.loadMessage(key.remoteJid, key.id) || libstore.loadMessage(key.id) || {}).message || null,
-cachedGroupMetadata: async (jid) => msgRetryCounterCache.get(jid),
+getMessage: async (key = WAMessageKey) => (inMstore.loadMessage(key.remoteJid, key.id) || {}).message || null,
+cachedGroupMetadata: async (jid) => groupMetadataCache.get(jid),
 auth: {
 creds: state.creds,
 keys: makeCacheableSignalKeyStore(state.keys, logger),
@@ -82,6 +83,8 @@ folderPath,
 }
 
 let conn = makeWASocket(connectionOptions, options)
+const _groupMetadata = conn.groupMetadata.bind(conn);
+conn.groupMetadata = async (jid) => { const cached = groupMetadataCache.get(jid); if (cached) return cached; const md = await _groupMetadata(jid); if (md) groupMetadataCache.set(jid, md); return md; };
 const userJid = state && state.creds && state.creds.me && state.creds.me.jid.split('@')[0]
 conn.isInit = false;
 conn.well = false;
@@ -269,7 +272,7 @@ conn.ev.on('message.delete', conn.onDelete);
 conn.ev.on('call', conn.onCall);
 conn.ev.on('connection.update', conn.connectionUpdate);
 conn.ev.on('creds.update', conn.credsUpdate);
-inMstore.bind(conn)
+inMstore.bind(conn, { dbGFAPFile, dbGroups, storeFile, inMstore, pluginsPath, func })
 
 isInit = false;
 return conn;
