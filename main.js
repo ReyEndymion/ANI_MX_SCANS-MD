@@ -21,7 +21,7 @@ const { makeWASocket, protoType, serialize } = await import('./lib/simple.js');
 protoType();
 serialize();
 const { timestamp } = await import('./lib/constants.js');
-const { proto, DisconnectReason, useMultiFileAuthState, MessageRetryMap, fetchLatestBaileysVersion, fetchLatestWaWebVersion, makeCacheableSignalKeyStore, WAMessageKey, getHistoryMsg, isJidNewsletter } = await import('@whiskeysockets/baileys');
+const { proto, DisconnectReason, useMultiFileAuthState, MessageRetryMap, fetchLatestBaileysVersion, fetchLatestWaWebVersion, makeCacheableSignalKeyStore, getHistoryMsg, isJidNewsletter } = await import('@whiskeysockets/baileys');
 let { loadDatabase, registrerBot, groupFetchAllParticipatingJson, configDinamics } = await import('./lib/database.js')
 const {start, info} = (await configDinamics())
 
@@ -125,10 +125,8 @@ respQuestion = await terminalQuestion(conn)
 }
 const _groupMetadata = conn.groupMetadata.bind(conn);
 conn.groupMetadata = async (jid) => { const cached = groupMetadataCache.get(jid); if (cached) return cached; const md = await _groupMetadata(jid); if (md) groupMetadataCache.set(jid, md); return md; };
-const userJid = state && state.creds && state.creds.me && state.creds.me.jid.split('@')[0]
 conn.isInit = false;
 conn.well = false;
-if (!conn.user) await terminalQuestion(conn)
 if (!opts['test']) {
 if (db) {
 setInterval(async () => {
