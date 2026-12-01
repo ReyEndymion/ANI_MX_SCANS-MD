@@ -176,11 +176,16 @@ conn.logger.error(`[ ⚠  ${loggedOut} ] Conexion cerrada, por favor elimina la 
 cleanupOnConnectionError(folderPath, botDirRespald)
 } else if (code === 403) {//soport
 conn.logger.warn(`[ ⚠ ${code}] Razón de desconexión: revisión de whatsapp o soporte. ${code || ''}: ${connection || ''}`);
-// Parche 428/405: un 403 NO es logout, asi que ya NO se borra la sesion ni
-// el respaldo (cleanupOnConnectionError borraba sesion+respaldo+creds.json y
-// obligaba a reescanear). Se conserva todo y solo se reintenta la conexion;
-// reloadHandler refresca la version viva antes de recrear el socket.
-global.reloadHandler(true).catch(console.error)
+// Reversion 403 (2026-12-01): un 403 de CONEXION es prohibicion/suspension de
+// WhatsApp (telefono suspendido, requiere apelacion; WhatsApp quita todos los
+// dispositivos vinculados). Conservar creds no tiene sentido y reintentar es
+// sospechoso, asi que vuelve a borrarse la sesion/respaldo con
+// cleanupOnConnectionError (como antes del parche 428/405) y NO se reintenta:
+// sin reloadHandler y sin reset del proceso para este caso. La rama 403
+// original tambien llamaba a reloadHandler; eso se quita aqui.
+cleanupOnConnectionError(folderPath, botDirRespald)
+conn.logger.error('[403] 403 prohibido/suspendido, revisa el celular y apela; sesión eliminada, sin reconexión automática');
+return
 } else if (code === 405) {//metodo no disponible
 conn.logger.warn(`[ ⚠ ${code}] No alojado. ${code || ''}: ${connection || ''}`);
 if (!conn.authState.creds.registered) {

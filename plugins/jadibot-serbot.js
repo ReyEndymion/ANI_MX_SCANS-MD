@@ -382,10 +382,13 @@ await conn.sendWritingText(m.chat, resp, userdb, m)
 sock.logger.warn(`[ ⚠ ] ${code} ${state.creds.me.jid ? state.creds.me.jid.split('@')[0] : state.creds.me.id.split(':')[0]} Razón de desconexión revisión de whatsapp o soporte. ${code || ''}: ${connection || ''}`);
 sock.ev.removeAllListeners()
 delete global.conns[i]
-// Parche 428/405: un 403 NO es logout; ya NO se borra la sesion del sub-bot
-// (deleteSesionSB borraba su carpeta). Se conserva y se reconecta;
-// creloadHandler refresca la version viva antes de recrear el socket.
-return creloadHandler(true).catch(console.error)
+// Reversion 403 (2026-12-01): un 403 de CONEXION es prohibicion/suspension de
+// WhatsApp; conservar la sesion no tiene sentido y reintentar es sospechoso.
+// Vuelve a borrarse la sesion del sub-bot con deleteSesionSB (como antes del
+// parche 428/405) y NO se reintenta (sin recargar el handler).
+deleteSesionSB(folderPath, botRespPath)
+sock.logger.error('[403] 403 prohibido/suspendido, revisa el celular y apela; sesión eliminada, sin reconexión automática');
+return
 } else if (code === (500 || 503)) {
 sock.logger.warn(`[ ⚠ ] ${code} ${state.creds.me.jid ? state.creds.me.jid.split('@')[0] : state.creds.me.id.split(':')[0]} Razón de desconexión desconocida. : ${connection || ''}`);
 return creloadHandler(true).catch(console.error)
