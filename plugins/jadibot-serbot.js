@@ -149,7 +149,7 @@ export default handler
 
 
 async function jddt(folderPath, data) {
-const { DisconnectReason, useMultiFileAuthState, MessageRetryMap, fetchLatestBaileysVersion, makeCacheableSignalKeyStore, Browsers } = await import('@whiskeysockets/baileys')
+const { DisconnectReason, useMultiFileAuthState, MessageRetryMap, fetchLatestBaileysVersion, fetchLatestWaWebVersion, makeCacheableSignalKeyStore, Browsers } = await import('@whiskeysockets/baileys')
 const { conn, args, usedPrefix, command, userdb, m, senderJid, info, objs } = data
 const {sessionNameAni, pluginsPath, anipp, imagen1, imagen2, stickerAMX, jadibts} = objs
 conn.messageJdb = false
@@ -183,7 +183,37 @@ if (!fs.existsSync(credsBot) || !readCreds.hasOwnProperty('platform')) {conn.mes
 } catch (error) {
 conn.messageJdb = false
 }
-let { version, isLatest } = await fetchLatestBaileysVersion()
+// Version de WhatsApp Web (parche 428/405, 2026-12-01): primero la version
+// viva de web.whatsapp.com/sw.js con fetchLatestWaWebVersion(); solo si esa
+// falla se usa fetchLatestBaileysVersion() como respaldo. Ojo: fetchLatest*
+// nunca lanza excepcion al fallar: devuelve {version: empaquetada,
+// isLatest: false, error}; por eso se comprueba isLatest, no solo try/catch.
+async function resolveWAVersion() {
+if (typeof fetchLatestWaWebVersion === 'function') {
+try {
+const r = await fetchLatestWaWebVersion();
+if (r?.version && r.isLatest) {
+console.log(`[WA version] web.whatsapp.com: ${r.version.join('.')} (isLatest: ${r.isLatest})`);
+return r.version;
+}
+console.log(`[WA version] fetchLatestWaWebVersion no devolvio version viva (isLatest: ${r?.isLatest}); respaldo: fetchLatestBaileysVersion`);
+} catch (e) {
+console.log(`[WA version] fetchLatestWaWebVersion fallo (${e?.message || e}); respaldo: fetchLatestBaileysVersion`);
+}
+} else {
+console.log('[WA version] Baileys no exporta fetchLatestWaWebVersion; respaldo: fetchLatestBaileysVersion');
+}
+try {
+const r = await fetchLatestBaileysVersion();
+console.log(`[WA version] baileys: ${r?.version?.join('.')} (isLatest: ${r.isLatest})`);
+if (!r.isLatest) console.log('[WA version] ADVERTENCIA: se usa la version empaquetada de Baileys, puede estar vieja frente a web.whatsapp.com y WhatsApp puede rechazarla (428/405).');
+return r.version;
+} catch (e) {
+console.log(`[WA version] ADVERTENCIA: no se pudo obtener ninguna version (${e?.message || e}); se usa la empaquetada por defecto de Baileys. Si WhatsApp rechaza la conexion (428/405), actualiza Baileys.`);
+return undefined;
+}
+}
+let { version, isLatest } = { version: await resolveWAVersion(), isLatest: true }
 const msgRetryCounterCache = (globalThis.__aniMsgRetryCache ||= new NodeCache());
 const groupMetadataCache = (globalThis.__aniGroupMetadataCache ||= new NodeCache({ stdTTL: 300, checkperiod: 60 }));
 const msgRetry = new Map();
@@ -352,13 +382,18 @@ await conn.sendWritingText(m.chat, resp, userdb, m)
 sock.logger.warn(`[ ⚠ ] ${code} ${state.creds.me.jid ? state.creds.me.jid.split('@')[0] : state.creds.me.id.split(':')[0]} Razón de desconexión revisión de whatsapp o soporte. ${code || ''}: ${connection || ''}`);
 sock.ev.removeAllListeners()
 delete global.conns[i]
-deleteSesionSB(folderPath, botRespPath)
+// Parche 428/405: un 403 NO es logout; ya NO se borra la sesion del sub-bot
+// (deleteSesionSB borraba su carpeta). Se conserva y se reconecta;
+// creloadHandler refresca la version viva antes de recrear el socket.
+return creloadHandler(true).catch(console.error)
 } else if (code === (500 || 503)) {
 sock.logger.warn(`[ ⚠ ] ${code} ${state.creds.me.jid ? state.creds.me.jid.split('@')[0] : state.creds.me.id.split(':')[0]} Razón de desconexión desconocida. : ${connection || ''}`);
 return creloadHandler(true).catch(console.error)
 } else if (code === 405 || code == 404 ) {
 sock.logger.warn(`[ ⚠ ] ${code} ${state.creds.me.jid ? state.creds.me.jid.split('@')[0] : state.creds.me.id.split(':')[0]} Method Not Allowed solicitud no comatible con el servidor. ${connection || ''}`);
-deleteSesionSB(folderPath, botRespPath)
+// Parche 428/405: un 405/404 NO borra la sesion del sub-bot; se conserva y
+// se reconecta con la version viva refrescada.
+return creloadHandler(true).catch(console.error)
 } else {
 sock.logger.warn(`[ ⚠ ] ${state.creds.me.jid ? state.creds.me.jid.split('@')[0] : state.creds.me.id.split(':')[0]} Razón de desconexión desconocida. ${code || ''}: ${connection || ''}`);
 errorCount++
@@ -456,6 +491,13 @@ sock.ev.off('call', sock.onCall)
 sock.ev.off('connection.update', sock.connectionUpdate)
 sock.ev.off('creds.update', sock.credsUpdate)
 }
+}
+// Parche 428/405: refrescar la version viva antes de recrear el socket.
+try {
+const v = await resolveWAVersion();
+if (v) connectionOptions.version = v;
+} catch (e) {
+console.log(`[WA version] ADVERTENCIA: no se pudo refrescar la version en reconexion (${e?.message || e}); se reintenta con la anterior.`);
 }
 sock = makeWASocket(connectionOptions, Object.assign(options, {chats: oldChats }));
 sock.uptime = Date.now();

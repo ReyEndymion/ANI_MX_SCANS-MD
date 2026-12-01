@@ -21,7 +21,7 @@ const { makeWASocket, protoType, serialize } = await import('./lib/simple.js');
 protoType();
 serialize();
 const { timestamp } = await import('./lib/constants.js');
-const { proto, DisconnectReason, useMultiFileAuthState, MessageRetryMap, fetchLatestBaileysVersion, makeCacheableSignalKeyStore, WAMessageKey, getHistoryMsg, isJidNewsletter } = await import('@whiskeysockets/baileys');
+const { proto, DisconnectReason, useMultiFileAuthState, MessageRetryMap, fetchLatestBaileysVersion, fetchLatestWaWebVersion, makeCacheableSignalKeyStore, WAMessageKey, getHistoryMsg, isJidNewsletter } = await import('@whiskeysockets/baileys');
 let { loadDatabase, registrerBot, groupFetchAllParticipatingJson, configDinamics } = await import('./lib/database.js')
 const {start, info} = (await configDinamics())
 
@@ -42,7 +42,42 @@ const msgRetryCounterCache = (globalThis.__aniMsgRetryCache ||= new NodeCache())
 const groupMetadataCache = (globalThis.__aniGroupMetadataCache ||= new NodeCache({ stdTTL: 300, checkperiod: 60 }));
 const {pino} = await import('pino');
 const logger = pino({ level: 'silent'})
-const {version} = await fetchLatestBaileysVersion();
+// Version de WhatsApp Web (parche 428/405, 2026-12-01): primero la version
+// viva de web.whatsapp.com/sw.js con fetchLatestWaWebVersion(); solo si esa
+// falla se usa fetchLatestBaileysVersion() como respaldo. Ojo: fetchLatest*
+// nunca lanza excepcion al fallar: devuelve {version: empaquetada,
+// isLatest: false, error}; por eso se comprueba isLatest, no solo try/catch.
+// Y fetchLatestBaileysVersion puede devolver isLatest:true con una version
+// vieja, asi que ese camino se loguea como posiblemente viejo. Si ambas
+// fallan se sigue con la empaquetada, pero con warning claro, nunca en
+// silencio: una version vieja (2.3000.1043857760 frente a la viva
+// 2.3000.1056658690) es lo que provoca el rechazo 428/405 de WhatsApp.
+async function resolveWAVersion() {
+if (typeof fetchLatestWaWebVersion === 'function') {
+try {
+const r = await fetchLatestWaWebVersion();
+if (r?.version && r.isLatest) {
+console.log(chalk.yellow(`[WA version] web.whatsapp.com: ${r.version.join('.')} (isLatest: ${r.isLatest})`));
+return r.version;
+}
+console.log(chalk.yellow(`[WA version] fetchLatestWaWebVersion no devolvio version viva (isLatest: ${r?.isLatest}); respaldo: fetchLatestBaileysVersion`));
+} catch (e) {
+console.log(chalk.yellow(`[WA version] fetchLatestWaWebVersion fallo (${e?.message || e}); respaldo: fetchLatestBaileysVersion`));
+}
+} else {
+console.log(chalk.yellow('[WA version] Baileys no exporta fetchLatestWaWebVersion; respaldo: fetchLatestBaileysVersion'));
+}
+try {
+const r = await fetchLatestBaileysVersion();
+console.log(chalk.yellow(`[WA version] baileys: ${r?.version?.join('.')} (isLatest: ${r.isLatest})`));
+if (!r.isLatest) console.log(chalk.yellow('[WA version] ADVERTENCIA: se usa la version empaquetada de Baileys, puede estar vieja frente a web.whatsapp.com y WhatsApp puede rechazarla (428/405).'));
+return r.version;
+} catch (e) {
+console.log(chalk.yellow(`[WA version] ADVERTENCIA: no se pudo obtener ninguna version (${e?.message || e}); se usa la empaquetada por defecto de Baileys. Si WhatsApp rechaza la conexion (428/405), actualiza Baileys.`));
+return undefined;
+}
+}
+const version = await resolveWAVersion();
 const inMstore = libstore.makeInMemoryStore({ logger })
 const storeFile = path.join(pathBotDBs, `${nameFolderBot}-${opts._[0] || 'data'}.store.json`)
 try {
@@ -141,13 +176,16 @@ conn.logger.error(`[ ⚠  ${loggedOut} ] Conexion cerrada, por favor elimina la 
 cleanupOnConnectionError(folderPath, botDirRespald)
 } else if (code === 403) {//soport
 conn.logger.warn(`[ ⚠ ${code}] Razón de desconexión: revisión de whatsapp o soporte. ${code || ''}: ${connection || ''}`);
-cleanupOnConnectionError(folderPath, botDirRespald)
+// Parche 428/405: un 403 NO es logout, asi que ya NO se borra la sesion ni
+// el respaldo (cleanupOnConnectionError borraba sesion+respaldo+creds.json y
+// obligaba a reescanear). Se conserva todo y solo se reintenta la conexion;
+// reloadHandler refresca la version viva antes de recrear el socket.
 global.reloadHandler(true).catch(console.error)
 } else if (code === 405) {//metodo no disponible
 conn.logger.warn(`[ ⚠ ${code}] No alojado. ${code || ''}: ${connection || ''}`);
 if (!conn.authState.creds.registered) {
+conn.logger.warn(`[ ⚠ 405] Sesion sin registrar y metodo no disponible; NO se borra sesion/respaldo/creds.json (parche 428/405). Se reintenta con version refrescada; si pide vincular de nuevo, usa QR o pairing.`);
 conn.ws.close()
-cleanupOnConnectionError(folderPath, botDirRespald)
 }
 global.reloadHandler(true).catch(console.error)
 } else if (code === timedOut) {//408
@@ -232,6 +270,14 @@ if (restatConn) {
 conn.ev.removeAllListeners();
 conn.ws.close();
 try {
+// Parche 428/405: refrescar la version viva antes de recrear el socket, para
+// no reintentar con una version ya rechazada por WhatsApp.
+try {
+const v = await resolveWAVersion();
+if (v) connectionOptions.version = v;
+} catch (e) {
+console.log(chalk.yellow(`[WA version] ADVERTENCIA: no se pudo refrescar la version en reconexion (${e?.message || e}); se reintenta con la anterior.`));
+}
 conn = makeWASocket(connectionOptions, Object.assign(options, {chats: oldChats }));
 isInit = true;
 } catch { 
