@@ -100,8 +100,9 @@ version,
 syncFullHistory: false,
 markOnlineOnConnect: false,
 connectTimeoutMs: 60_000,
-getMessage: async (key = WAMessageKey) => (inMstore.loadMessage(key.remoteJid, key.id) || {}).message || null,
+getMessage: async (key) => (inMstore.loadMessage(key.remoteJid, key.id) || libstore.loadMessageFromFile(inMstore.readFromFile(storeFile), key.remoteJid, key.id) || {}).message || null,
 cachedGroupMetadata: async (jid) => groupMetadataCache.get(jid),
+msgRetryCounterCache,
 auth: {
 creds: state.creds,
 keys: makeCacheableSignalKeyStore(state.keys, logger),
@@ -118,6 +119,10 @@ folderPath,
 }
 
 let conn = makeWASocket(connectionOptions, options)
+let respQuestion;
+if (start.usePairingCode && !conn.user) {
+respQuestion = await terminalQuestion(conn)
+}
 const _groupMetadata = conn.groupMetadata.bind(conn);
 conn.groupMetadata = async (jid) => { const cached = groupMetadataCache.get(jid); if (cached) return cached; const md = await _groupMetadata(jid); if (md) groupMetadataCache.set(jid, md); return md; };
 const userJid = state && state.creds && state.creds.me && state.creds.me.jid.split('@')[0]
